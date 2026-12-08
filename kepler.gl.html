@@ -1,0 +1,558 @@
+
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8"/>
+        <title>kepler.gl embedded map</title>
+
+        <!--Uber Font-->
+        <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
+
+        <!--Kepler css-->
+        <link href="https://unpkg.com/kepler.gl@3.3.0-alpha.29/umd/keplergl.min.css" rel="stylesheet">
+
+        <!--MapBox css-->
+        <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
+        <link href="https://unpkg.com/maplibre-gl@^3/dist/maplibre-gl.css" rel="stylesheet">
+
+        <!-— facebook open graph tags -->
+        <meta property="og:url" content="http://kepler.gl/" />
+        <meta property="og:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool" />
+        <meta property="og:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets." />
+        <meta property="og:site_name" content="kepler.gl" />
+        <meta property="og:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="800" />
+        <meta property="og:image:height" content="800" />
+
+        <!-— twitter card tags -->
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:site" content="@openjsf">
+        <meta name="twitter:creator" content="@openjsf">
+        <meta name="twitter:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool">
+        <meta name="twitter:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets.">
+        <meta name="twitter:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+
+        <!--
+          Load React/Redux and the other UMD peer dependencies as ES modules.
+          React >= 19 no longer ships UMD builds, so we pull everything from an
+          ESM CDN (esm.sh) and re-expose them on window as the globals that the
+          kepler.gl UMD bundle (and the inline scripts below) expect.
+
+          IMPORTANT: this file must keep working as a standalone file, i.e. opened
+          directly from disk via the file:// protocol. Native ES module scripts
+          are always fetched with CORS semantics and a file:// document has an
+          opaque (null) origin, so the browser refuses to load native modules or
+          import maps locally. To keep the standalone-file behaviour we run
+          es-module-shims in "shim mode" (importmap-shim / module-shim tags): it
+          is a classic script (loads fine from file://) that resolves the import
+          map and executes the modules as blob: URLs, sidestepping that
+          restriction. The import map pins a single React instance and uses
+          external= so react-redux / styled-components reuse it (otherwise React
+          hooks break).
+        -->
+        <script>
+          // Trigger es-module-shims "shim mode" so it always parses the
+          // importmap-shim / module-shim tags below instead of deferring to the
+          // native loader (which fails under file://).
+          window.esmsInitOptions = {shimMode: true};
+        </script>
+        <script>
+          // Replace the loading overlay with an error message.
+          // Safe to call at any time — once React has mounted and removed
+          // #kepler-load-screen this becomes a no-op.
+          window._keplerShowLoadError = function(msg) {
+            var loadScreen = document.getElementById('kepler-load-screen');
+            if (!loadScreen) return;
+            var spinner = loadScreen.querySelector('.kepler-spinner');
+            var label = loadScreen.querySelector('.kepler-load-label');
+            if (spinner) spinner.style.display = 'none';
+            if (label) label.style.display = 'none';
+            var errEl = document.createElement('div');
+            errEl.className = 'kepler-load-error';
+            errEl.textContent = msg || 'Failed to load the map. Check your internet connection and reload the page.';
+            loadScreen.appendChild(errEl);
+          };
+          // Catch unhandled promise rejections (e.g. ES module imports failing
+          // inside the module-shim script before loadScript is ever called).
+          window.addEventListener('unhandledrejection', function(event) {
+            console.error('kepler.gl: unhandled rejection during map load', event.reason);
+            window._keplerShowLoadError('Failed to load the map. Check your internet connection and reload the page.');
+          });
+        </script>
+        <script src="https://unpkg.com/es-module-shims@2.8.1/dist/es-module-shims.js" crossorigin="anonymous"></script>
+        
+        <script type="importmap-shim">
+          {
+            "imports": {
+              "react": "https://esm.sh/react@19.1.0",
+              "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+              "react-dom": "https://esm.sh/react-dom@19.1.0?external=react",
+              "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?external=react",
+              "redux": "https://esm.sh/redux@5.0.1",
+              "react-redux": "https://esm.sh/react-redux@9.3.0?external=react,react-dom,redux",
+              "styled-components": "https://esm.sh/styled-components@6.1.19?external=react,react-dom"
+            }
+          }
+        </script>
+
+        <!--
+          Expose the ES modules as globals for the UMD kepler.gl bundle, then load
+          the kepler.gl UMD script and the app bootstrap script only after those
+          globals are available. The kepler.gl UMD bundle is a classic script
+          (which loads fine from file://), so it is injected dynamically here once
+          the globals are in place to guarantee the correct ordering.
+        -->
+        <script type="module-shim">
+          import * as React from 'react';
+          import * as ReactDOM from 'react-dom';
+          import * as ReactDOMClient from 'react-dom/client';
+          import * as Redux from 'redux';
+          import * as ReactRedux from 'react-redux';
+          import * as StyledComponents from 'styled-components';
+
+          // esm.sh namespaces expose the module's default export under .default.
+          // Normalize so the globals match the shape the React 18 UMD builds had:
+          // - React / Redux / ReactRedux keep their full namespace (named exports).
+          // - ReactDOM merges the classic + client entry so both createPortal and
+          //   createRoot are available (createRoot moved to react-dom/client in v19).
+          // - styled-components' global must be the callable default (styled) with
+          //   its named exports (ThemeProvider, withTheme, css, keyframes, ...)
+          //   attached, since the kepler.gl bundle relies on both.
+          window.React = React.default || React;
+          window.ReactDOM = Object.assign({}, ReactDOM.default || ReactDOM, ReactDOMClient);
+          window.Redux = Redux.default || Redux;
+          window.ReactRedux = ReactRedux.default || ReactRedux;
+          window.styled = Object.assign(StyledComponents.default, StyledComponents);
+
+          function loadScript(src) {
+            return new Promise(function(resolve, reject) {
+              var script = document.createElement('script');
+              script.src = src;
+              script.crossOrigin = 'anonymous';
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+          }
+
+          // Load the kepler.gl UMD bundle after the globals are in place, then run
+          // the app bootstrap scripts (marked as type="text/kepler-bootstrap").
+          loadScript("https://unpkg.com/kepler.gl@3.3.0-alpha.29/umd/keplergl.min.js")
+            .then(function() {
+              var bootstraps = document.querySelectorAll('script[type="text/kepler-bootstrap"]');
+              bootstraps.forEach(function(node) {
+                var script = document.createElement('script');
+                script.text = node.textContent;
+                document.body.appendChild(script);
+              });
+            })
+            .catch(function(error) {
+              console.error('kepler.gl: failed to load UMD bundle', error);
+              window._keplerShowLoadError('Failed to load the map bundle. Check your internet connection and reload the page.');
+            });
+        </script>
+        <style type="text/css">
+          body {margin: 0; padding: 0; overflow: hidden;}
+          #kepler-load-screen {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #29323c;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            z-index: 9999;
+            font-family: ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif;
+            color: #a0a7b4;
+          }
+          #kepler-load-screen .kepler-spinner {
+            width: 48px; height: 48px;
+            border: 4px solid rgba(255,255,255,0.08);
+            border-top-color: #1fbad6;
+            border-radius: 50%;
+            animation: kepler-spin 0.8s linear infinite;
+          }
+          #kepler-load-screen .kepler-load-label {
+            font-size: 13px;
+            letter-spacing: 0.5px;
+          }
+          #kepler-load-screen .kepler-load-error {
+            font-size: 13px;
+            color: #f05e45;
+            max-width: 360px;
+            text-align: center;
+            line-height: 1.5;
+          }
+          @keyframes kepler-spin { to { transform: rotate(360deg); } }
+        </style>
+
+        <!--MapBox token-->
+        <!--
+          SECURITY NOTE: Your Mapbox access token is embedded below in plain text.
+          Anyone with access to this HTML file can see and use this token.
+          Consider using a scoped token with URL restrictions to limit misuse.
+          See: https://docs.mapbox.com/accounts/guides/tokens/#url-restrictions
+        -->
+        <script>
+          /**
+           * Provide your MapBox Token
+           **/
+          window.MAPBOX_TOKEN = "PROVIDE_MAPBOX_TOKEN";
+          window.WARNING_MESSAGE = 'No Mapbox token provided. Mapbox basemaps will not be available. To enable them, edit this file and set MAPBOX_TOKEN to your Mapbox access key.';
+        </script>
+      </head>
+      <body>
+        <!-- We will put our React component inside this div. -->
+        <div id="app">
+          <div id="kepler-load-screen">
+            <div class="kepler-spinner"></div>
+            <div class="kepler-load-label">Loading map…</div>
+          </div>
+        </div>
+
+        <!--
+          Load our React component. This script is not executed inline: it is run
+          by the module shim in <head> once the kepler.gl UMD bundle (and its
+          global peer dependencies) have finished loading.
+        -->
+        <script type="text/kepler-bootstrap">
+          /* Validate Mapbox Token */
+          if ((MAPBOX_TOKEN || '') === '' || MAPBOX_TOKEN === 'PROVIDE_MAPBOX_TOKEN') {
+            console.warn('[kepler.gl]', WARNING_MESSAGE);
+          }
+
+          const branding = {"appName":"kepler.gl","appWebsite":"http://kepler.gl/","appIcon":null,"appNameColor":"#1FBAD6"};
+
+          /** STORE **/
+          // Pre-seed styleType so the correct basemap fetch starts on the very
+          // first render, avoiding a flash of the default dark basemap.
+          // options.config has the versioned envelope shape: { version, config: { mapStyle, ... } }
+          const savedStyleType = "dark-matter";
+
+          const reducers = (function createReducers(redux, keplerGl, styleType) {
+            return redux.combineReducers({
+              // mount keplerGl reducer
+              keplerGl: keplerGl.keplerGlReducer.initialState({
+                uiState: {
+                  readOnly: false,
+                  currentModal: null,
+                  exportMap: Object.assign({}, keplerGl.INITIAL_UI_STATE.exportMap, branding)
+                },
+                ...(styleType ? {mapStyle: {styleType}} : {})
+              })
+            });
+          }(Redux, KeplerGl, savedStyleType));
+
+          const middleWares = (function createMiddlewares(keplerGl) {
+            return keplerGl.enhanceReduxMiddleware([
+              // Add other middlewares here
+            ]);
+          }(KeplerGl));
+
+          const enhancers = (function craeteEnhancers(redux, middles) {
+            return redux.applyMiddleware(...middles);
+          }(Redux, middleWares));
+
+          const store = (function createStore(redux, enhancers) {
+            return redux.createStore(
+              reducers,
+              {},
+              redux.compose(enhancers)
+            );
+          }(Redux, enhancers));
+          /** END STORE **/
+
+          /** COMPONENTS **/
+          var BrandLogo = (function createBrandLogo(react, branding) {
+            return function BrandLogo(props) {
+              var fixed = Boolean(props && props.fixed);
+              var icon = branding.appIcon
+                ? react.createElement("img", {
+                    src: branding.appIcon,
+                    alt: "",
+                    "aria-hidden": true,
+                    style: {width: "22px", height: "15px", objectFit: "contain"}
+                  })
+                : react.createElement(
+                    "svg",
+                    {width: "22px", height: "15px", viewBox: "0 0 22 15", "aria-hidden": true},
+                    react.createElement(
+                      "g",
+                      {transform: "translate(11, -3) rotate(45.000000)"},
+                      react.createElement("rect", {fill: "#535C6C", x: "0", y: "5", width: "10", height: "10"}),
+                      react.createElement("rect", {fill: "#1FBAD6", x: "5", y: "0", width: "10", height: "10"})
+                    )
+                  );
+
+              return react.createElement(
+                "div",
+                {
+                  className: fixed ? "logo-container" : "side-panel-logo",
+                  style: fixed
+                    ? {position: "fixed", zIndex: 10000, padding: "4px", display: "flex", alignItems: "center"}
+                    : {display: "flex", alignItems: "flex-start"}
+                },
+                react.createElement(
+                  "div",
+                  {style: {marginTop: fixed ? 0 : "3px"}},
+                  icon
+                ),
+                react.createElement(
+                  "div",
+                  {className: "logo__title", style: {marginLeft: "6px"}},
+                  react.createElement(
+                    "a",
+                    {
+                      className: "kepler_gl__logo logo__link",
+                      href: branding.appWebsite,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      style: {
+                        color: branding.appNameColor,
+                        fontFamily: "ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        letterSpacing: "1.17px",
+                        textDecoration: "none"
+                      }
+                    },
+                    react.createElement("span", {style: {color: branding.appNameColor}}, branding.appName)
+                  ),
+                  !fixed && props && props.version
+                    ? react.createElement(
+                        "div",
+                        {
+                          className: "logo__version",
+                          style: {fontSize: "10px", color: "#a0a7b4", letterSpacing: "0.83px", lineHeight: "14px"}
+                        },
+                        props.version
+                      )
+                    : null
+                )
+              );
+            };
+          }(React, branding));
+
+          /** Custom map control factory to restore export editing and chart display. **/
+          var CustomMapControlFactory = (function createCustomMapControl(react, keplerGl) {
+            var EffectControlFactory = keplerGl.EffectControlFactory;
+            var EffectManagerFactory = keplerGl.EffectManagerFactory;
+            var AnnotationControlFactory = keplerGl.AnnotationControlFactory;
+            var AnnotationManagerFactory = keplerGl.AnnotationManagerFactory;
+            var ChartControlFactory = keplerGl.ChartControlFactory;
+            var ChartManagerFactory = keplerGl.ChartManagerFactory;
+            var MapControlFactory = keplerGl.MapControlFactory;
+
+            if (
+              !EffectControlFactory ||
+              !EffectManagerFactory ||
+              !AnnotationControlFactory ||
+              !AnnotationManagerFactory ||
+              !ChartControlFactory ||
+              !ChartManagerFactory ||
+              !MapControlFactory
+            ) {
+              console.warn('kepler.gl: Export control factories not available, skipping control injection');
+              return null;
+            }
+
+            function ExportMapControlFactory(
+              EffectControl,
+              EffectManager,
+              AnnotationControl,
+              AnnotationManager,
+              ChartControl,
+              ChartManager
+            ) {
+              var args = Array.prototype.slice.call(arguments, 6);
+              var MapControl = MapControlFactory.apply(null, args);
+              var defaultActionComponents = MapControl.defaultActionComponents || [];
+
+              var ExportMapControl = function ExportMapControl(props) {
+                var readOnly = Boolean(props.readOnly);
+                var mapControls = props.mapControls || {};
+                var charts = props.charts || [];
+                var actionComponents = defaultActionComponents.filter(function(ActionComponent) {
+                  return !readOnly || ActionComponent !== AnnotationControl;
+                });
+                if (!readOnly) {
+                  actionComponents = actionComponents.concat([ChartControl, EffectControl]);
+                }
+                var showEffects = !readOnly && Boolean(mapControls.effect && mapControls.effect.active);
+                var showAnnotations = !readOnly && Boolean(mapControls.annotation && mapControls.annotation.active);
+                var showChartPanel = !readOnly && Boolean(mapControls.chart && mapControls.chart.active);
+                var hasPinnedCharts = charts.some(function(chart) { return chart.pinned !== false; });
+                var showCharts = readOnly ? charts.length > 0 : showChartPanel || hasPinnedCharts;
+                var rightPanelVisible = showEffects || showAnnotations || showCharts;
+                return react.createElement(
+                  'div',
+                  {style: {
+                    position: 'absolute',
+                    display: 'flex',
+                    top: (props.top || 0) + 'px',
+                    right: 0,
+                    zIndex: 1,
+                    maxHeight: '100%',
+                    pointerEvents: 'none'
+                  }},
+                  react.createElement(
+                    'div',
+                    {style: {position: 'relative', pointerEvents: 'all'}},
+                    react.createElement(MapControl, Object.assign({}, props, {top: 0, actionComponents: actionComponents}))
+                  ),
+                  rightPanelVisible
+                    ? react.createElement('div', {
+                        style: {
+                          maxHeight: '100%',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          pointerEvents: 'all',
+                          marginTop: '10px'
+                        }
+                      },
+                      showAnnotations ? react.createElement(AnnotationManager, null) : null,
+                      showCharts ? react.createElement(ChartManager, {
+                        panelActive: showChartPanel,
+                        isExport: readOnly
+                      }) : null,
+                      showEffects ? react.createElement(EffectManager, null) : null
+                      )
+                    : null
+                );
+              };
+
+              return ExportMapControl;
+            }
+            ExportMapControlFactory.deps = [
+              EffectControlFactory,
+              EffectManagerFactory,
+              AnnotationControlFactory,
+              AnnotationManagerFactory,
+              ChartControlFactory,
+              ChartManagerFactory
+            ].concat(MapControlFactory.deps);
+
+            return [MapControlFactory, ExportMapControlFactory];
+          }(React, KeplerGl));
+
+          var CustomPanelHeaderFactory = (function createCustomPanelHeader(react, keplerGl, BrandLogo) {
+            var PanelHeaderFactory = keplerGl.PanelHeaderFactory;
+            if (!PanelHeaderFactory) {
+              console.warn('kepler.gl: Panel header factory not available, skipping branding injection');
+              return null;
+            }
+
+            function ExportPanelHeaderFactory() {
+              var PanelHeader = PanelHeaderFactory.apply(null, arguments);
+              return function ExportPanelHeader(props) {
+                return react.createElement(
+                  PanelHeader,
+                  Object.assign({}, props, {logoComponent: BrandLogo})
+                );
+              };
+            }
+            ExportPanelHeaderFactory.deps = PanelHeaderFactory.deps;
+            return [PanelHeaderFactory, ExportPanelHeaderFactory];
+          }(React, KeplerGl, BrandLogo));
+
+          var CustomFactories = [CustomMapControlFactory, CustomPanelHeaderFactory].filter(Boolean);
+          var KeplerGlComponent = CustomFactories.length
+            ? KeplerGl.injectComponents(CustomFactories)
+            : KeplerGl.KeplerGl;
+
+          var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            return function App() {
+              var rootElm = react.useRef(null);
+              var _useState = react.useState({
+                width: window.innerWidth,
+                height: window.innerHeight
+              });
+              var windowDimension = _useState[0];
+              var setDimension = _useState[1];
+              react.useEffect(function sideEffect(){
+                function handleResize() {
+                  setDimension({width: window.innerWidth, height: window.innerHeight});
+                };
+                window.addEventListener('resize', handleResize);
+                return function() {window.removeEventListener('resize', handleResize);};
+              }, []);
+              // Remove the loading overlay after the first render is painted.
+              // useEffect fires post-commit, so this is safe under React 19's
+              // concurrent renderer — the map is visible before the overlay goes away.
+              react.useEffect(function removeLoadScreen() {
+                var loadScreen = document.getElementById('kepler-load-screen');
+                if (loadScreen) loadScreen.remove();
+              }, []);
+              return react.createElement(
+                'div',
+                {style: {position: 'absolute', left: 0, width: '100vw', height: '100vh'}},
+                
+                react.createElement(KeplerGlComponent, {
+                  mapboxApiAccessToken: mapboxToken,
+                  id: "map",
+                  width: windowDimension.width,
+                  height: windowDimension.height,
+                  appName: branding.appName,
+                  appWebsite: branding.appWebsite
+                })
+              )
+            }
+          }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          const app = (function createReactReduxProvider(react, reactRedux, KeplerElement) {
+            return react.createElement(
+              reactRedux.Provider,
+              {store},
+              react.createElement(KeplerElement, null)
+            )
+          }(React, ReactRedux, KeplerElement));
+          /** END COMPONENTS **/
+
+          /** Render **/
+          (function render(react, reactDOM, app) {
+            const container = document.getElementById('app');
+            const root = reactDOM.createRoot(container);
+            root.render(app);
+          }(React, ReactDOM, app));
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = [{"version":"v1","data":{"id":"mbqvq9","label":"mso.csv","color":[143,47,191],"allData":[[19,"МСО","МТС","LTE+",62.093992,126.6868639,4,3,460,-92,-17,1,3.18,6.62,197,34],[20,"МСО","МТС","LTE",62.0904783,126.6952663,51,3,1,-72,-13,2,3.7,17.75,140,12],[21,"МСО","МТС","LTE+",62.0867468,126.6928653,6,3,349,-77,-16,5,7.43,13.22,149,4]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"mbqvq9","format":"row","label":"mso.csv","size":394},"disableDataOperation":false}},{"version":"v1","data":{"id":"-ao64v2","label":"centr.csv","color":[0,92,255],"allData":[[1,"Центр","МТС","LTE+",62.0992668,126.7019055,12,3,3,-68,-9,8,55.95,21.2,140,8],[2,"Центр","МТС","LTE+",62.0938586,126.7071943,70,3,1,-75,-9,9,4.65,14.87,151,11],[3,"Центр","МТС","LTE+",62.0971686,126.695771,7,3,317,-63,-10,5,18.25,18.95,145,17]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-ao64v2","format":"row","label":"centr.csv","size":407},"disableDataOperation":false}},{"version":"v1","data":{"id":"-h0v237","label":"zarechka.csv","color":[192,108,132],"allData":[[4,"Центр","МТС","LTE+",62.0929262,126.7136222,5,3,149,-78,-15,-2,18.61,11.3,157,21],[5,"Центр","МТС","LTE+",62.0866852,126.7158364,7,3,323,-74,-12,3,64.04,25.47,149,3],[6,"Центр","МТС","LTE+",62.0899848,126.7286522,4,3,163,-68,-9,12,74.71,23.95,140,1]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-h0v237","format":"row","label":"zarechka.csv","size":413},"disableDataOperation":false}},{"version":"v1","data":{"id":"-579ugo","label":"drsu.csv","color":[248,177,149],"allData":[[10,"ДРСУ","МТС","LTE",62.099356,126.7195365,8,3,1,-69,-18,-3,12.43,6.59,143,13],[11,"ДРСУ","МТС","LTE+",62.1012881,126.7238876,4,3,1,-88,-12,8,5.99,8.19,145,8],[12,"ДРСУ","МТС","LTE+",62.1039662,126.728378,4,3,1,-71,-10,9,7.69,23.2,198,16]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-579ugo","format":"row","label":"drsu.csv","size":395},"disableDataOperation":false}},{"version":"v1","data":{"id":"-7kn8be","label":"pmk.csv","color":[84,122,130],"allData":[[7,"ПМК","МТС","LTE+",62.1050629,126.7295097,7,3,1,-65,-10,11,9.82,23.68,164,7],[8,"ПМК","МТС","LTE+",62.1081493,126.718656,4,3,2,-78,-13,6,29.65,24.17,169,2],[9,"ПМК","МТС","LTE+",62.1048716,126.7163557,4,3,2,-96,-17,-1,30.15,16.09,168,7]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-7kn8be","format":"row","label":"pmk.csv","size":393},"disableDataOperation":false}},{"version":"v1","data":{"id":"-w9kups","label":"ebe.csv","color":[62,172,168],"allData":[[16,"Эбэ","МТС","LTE+",62.1049382,126.6849643,3,3,16,-66,-10,6,6.46,4.89,398,103],[17,"Эбэ","МТС","LTE+",62.1100466,126.6835544,4,3,16,-80,-9,13,0.42,8.95,240,42],[18,"Эбэ","МТС","LTE+",62.1068702,126.6901163,3,3,16,-88,-11,2,0.36,6.69,232,54]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-w9kups","format":"row","label":"ebe.csv","size":394},"disableDataOperation":false}},{"version":"v1","data":{"id":"-o2xtxa","label":"sergeleex.csv","color":[162,212,171],"allData":[[13,"Сэргэлээх","МТС","LTE+",62.1009431,126.6785664,3,3,15,-92,-12,3,0.44,8.73,472,35],[14,"Сэргэлээх","МТС","LTE+",62.1009775,126.6750609,7,3,15,-94,-10,8,0.39,5.42,440,63],[15,"Сэргэлээх","МТС","LTE+",62.1035511,126.6732008,4,3,15,-74,-8,20,0.71,6.16,475,147]],"fields":[{"name":"point_id","type":"integer","format":"","analyzerType":"INT"},{"name":"district","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"gps_accuracy_m","type":"integer","format":"","analyzerType":"INT"},{"name":"band","type":"integer","format":"","analyzerType":"INT"},{"name":"pci","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrp_dbm","type":"integer","format":"","analyzerType":"INT"},{"name":"rsrq_db","type":"integer","format":"","analyzerType":"INT"},{"name":"rssnr_db","type":"real","format":"","analyzerType":"FLOAT"},{"name":"download_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"upload_mbps","type":"real","format":"","analyzerType":"FLOAT"},{"name":"ping_ms","type":"integer","format":"","analyzerType":"INT"},{"name":"jitter_ms","type":"integer","format":"","analyzerType":"INT"}],"type":"","metadata":{"id":"-o2xtxa","format":"row","label":"sergeleex.csv","size":430},"disableDataOperation":false}},{"version":"v1","data":{"id":"gk5uo1","label":"vishkimts.csv","color":[192,108,132],"allData":[["Вышка МТС 1","MTS",12563,250,1,62.116013,126.682663],["Вышка МТС 2","MTS",12562,250,1,62.09816,126.697769],["Вышка МТС 3","MTS",12752,250,1,62.100906,126.712875],["Вышка МТС 4","MTS",12751,250,1,62.103653,126.733475]],"fields":[{"name":"name","type":"string","format":"","analyzerType":"STRING"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"CID","type":"integer","format":"","analyzerType":"INT"},{"name":"MCC","type":"integer","format":"","analyzerType":"INT"},{"name":"MNC","type":"integer","format":"","analyzerType":"INT"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"}],"type":"","metadata":{"id":"gk5uo1","format":"row","label":"vshki.csv","size":276},"disableDataOperation":false}},{"version":"v1","data":{"id":"lc9sn9","label":"vishkimegafon.csv","color":[248,177,149],"allData":[["MegaFon 3G (CID 262512748)",62.105087,126.713058,"MegaFon","3G",262512748],["MegaFon 3G (CID 262512743)",62.103653,126.686783,"MegaFon","3G",262512743]],"fields":[{"name":"name","type":"string","format":"","analyzerType":"STRING"},{"name":"latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"longitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"operator","type":"string","format":"","analyzerType":"STRING"},{"name":"network","type":"string","format":"","analyzerType":"STRING"},{"name":"cid","type":"timestamp","format":"x","analyzerType":"TIME"}],"type":"","metadata":{"id":"lc9sn9","format":"row","label":"vishkimegafon.csv","size":186},"disableDataOperation":false}}];
+            const config = {"version":"v1","config":{"visState":{"filters":[],"layers":[{"id":"kmt81oi","type":"point","config":{"dataId":"lc9sn9","columnMode":"points","label":"vishkimegafon","color":[125,194,64],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":10,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"lh3gp3","type":"point","config":{"dataId":"gk5uo1","columnMode":"points","label":"vshki","color":[210,0,0],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":10,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"habvyhva","type":"point","config":{"dataId":"-o2xtxa","columnMode":"points","label":"sergeleex","color":[231,159,213],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"colors":["#FF4040","#FF4040"],"name":"Sinebow","type":"cyclical","category":"D3"},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"rssnr_db","type":"real"},"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"sp7fca3","type":"point","config":{"dataId":"-w9kups","columnMode":"points","label":"ebe","color":[119,110,87],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"colors":["#FFF900","#FF4040"],"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colorMap":[[16,"#FFF900"],[[17,18],"#FF4040"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"pv3giwo","type":"point","config":{"dataId":"-7kn8be","columnMode":"points","label":"pmk","color":[18,147,154],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colors":["#FFF803","#0B8900","#008C0C"],"colorMap":[[7,"#FFF803"],[8,"#0B8900"],[9,"#008C0C"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"u72z9t","type":"point","config":{"dataId":"-579ugo","columnMode":"points","label":"drsu","color":[183,136,94],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colors":["#138200","#FFE703","#FFE700"],"colorMap":[[10,"#138200"],[11,"#FFE703"],[12,"#FFE700"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"wxu1qjm","type":"point","config":{"dataId":"-h0v237","columnMode":"points","label":"zarechka","color":[241,92,23],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colors":["#008E0E","#008727","#108700"],"colorMap":[[4,"#008E0E"],[5,"#008727"],[6,"#108700"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"yybaklu","type":"point","config":{"dataId":"-ao64v2","columnMode":"points","label":"centr","color":[231,159,213],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colors":["#1A8E00","#418B00","#1B8E00"],"colorMap":[[1,"#1A8E00"],[2,"#418B00"],[3,"#1B8E00"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"km8jrop","type":"point","config":{"dataId":"mbqvq9","columnMode":"points","label":"mso","color":[218,112,191],"highlightColor":[252,242,26,255],"columns":{"lat":"latitude","lng":"longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":50,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"colors":["#F3FF08","#FFFF00","#429001"],"name":"color.customPalette.customOrdinal.point_id","type":"customOrdinal","category":"Custom","colorMap":[[19,"#F3FF08"],[20,"#FFFF00"],[21,"#429001"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"point_id","type":"integer"},"colorScale":"customOrdinal","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}}],"effects":[],"annotations":[],"interactionConfig":{"tooltip":{"fieldsToShow":{"mbqvq9":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"-ao64v2":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"-h0v237":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"-579ugo":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null},{"name":"operator","format":null}],"-7kn8be":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"-w9kups":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"-o2xtxa":[{"name":"point_id","format":null},{"name":"district","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"gps_accuracy_m","format":null},{"name":"rsrp_dbm","format":null},{"name":"download_mbps","format":null},{"name":"upload_mbps","format":null},{"name":"ping_ms","format":null}],"gk5uo1":[{"name":"name","format":null},{"name":"operator","format":null},{"name":"CID","format":null},{"name":"MCC","format":null},{"name":"MNC","format":null}],"lc9sn9":[{"name":"name","format":null},{"name":"operator","format":null},{"name":"network","format":null},{"name":"cid","format":"L LTS"}]},"timezone":null,"compareMode":false,"compareType":"absolute","enabled":true},"legend":{"hideInvisibleLayers":false,"enabled":false},"brush":{"size":2.5,"enabled":false},"geocoder":{"limitSearch":false,"color":[255,0,0],"enabled":false},"coordinate":{"enabled":false},"annotation":{"enabled":false},"zoomOpacity":{"controllers":[],"enabled":false}},"layerBlending":"normal","overlayBlending":"normal","splitMaps":[],"animationConfig":{"currentTime":null,"speed":1,"timeFormat":null,"timezone":null},"editor":{"features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.72981307665381,62.10430496391262],[126.73294355565335,62.101375549296904],[126.72691975515397,62.09928927853811],[126.71899869465494,62.0984902432294],[126.71416068165563,62.10093167391732],[126.715678489655,62.10279590686602],[126.72891187815384,62.10421619792926]]},"id":"ddxnpa"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.73042968615282,62.1045046864253],[126.73915708215165,62.104482495099916],[126.73816102065196,62.10938638331612],[126.71866667415411,62.11284747407905],[126.70642934715546,62.11244813761447],[126.70785229215522,62.10781101246772],[126.71582078415457,62.10406085683342],[126.72891187815287,62.1045046864253]]},"id":"4y3fwuj"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.71206173355712,62.09344953164339],[126.72109089947591,62.09609730783697],[126.7282913735628,62.09473333077348],[126.73069153159162,62.090186297715796],[126.73440606187499,62.085825855580616],[126.73200590384562,62.082401265572535],[126.7198336738414,62.08039449035834],[126.7111473876412,62.0816253282184],[126.7081186167954,62.08531754241797],[126.7086329363727,62.09040029101898],[126.71177600045867,62.093155320026256]]},"id":"ph05xgi"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.69506185805446,62.07942936505202],[126.68706133129132,62.083121846313496],[126.68683274481242,62.08748267688163],[126.67946083086629,62.09104043648637],[126.68357538748731,62.09593501803506],[126.6918616473494,62.09494546686051],[126.70340526453616,62.09053221064773],[126.69551903101267,62.07972370974035]]},"id":"ixlkq6p"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.69837636199928,62.100427709340984],[126.70780555425618,62.10088228984754],[126.71049144538395,62.09807447782063],[126.708948486651,62.09310000143341],[126.70111939974664,62.09178938536705],[126.68860429002429,62.0970315100214],[126.69786204242199,62.10021378674553]]},"id":"p7h6smh"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.68586125227641,62.10411763666789],[126.69423106719222,62.10767547174188],[126.68253335974421,62.11517944071918],[126.67710228128622,62.11400706797748],[126.68036092836113,62.106932790496444],[126.68453868102097,62.10400097640407]]},"id":"mgdqsi9"},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[126.67576540043507,62.10685461246523],[126.66974943660493,62.1031800176712],[126.68178136426522,62.09719807619087],[126.68754666293601,62.10145984160736],[126.67660095096707,62.106580987768986]]},"id":"ot2u7ej"}],"visible":true},"layerOrder":["kmt81oi","lh3gp3","habvyhva","sp7fca3","pv3giwo","u72z9t","wxu1qjm","yybaklu","km8jrop"],"groupBys":[],"joins":[]},"mapState":{"bearing":0,"dragRotate":false,"latitude":62.101024598732636,"longitude":126.68926848299324,"pitch":0,"zoom":12.919032527373826,"isSplit":false,"isViewportSynced":true,"isZoomLocked":false,"splitMapViewports":[],"maxPitch":60,"mapSplitMode":"SINGLE_MAP","swipeComparePercentage":50,"mapViewMode":"MODE_2D","globe":{"enabled":false,"config":{"atmosphere":true,"hugeHalo":true,"hugeHaloRadius":3.5,"hugeHaloOpacity":0.2,"azimuth":false,"azimuthAngle":45,"terminator":true,"terminatorOpacity":0.35,"basemap":true,"labels":false,"labelsColor":[114.75,114.75,114.75],"adminLines":true,"adminLinesColor":[40,63,93],"water":true,"waterColor":[17,35,48],"surface":true,"surfaceColor":[9,16,29],"backgroundColor":[4,9,17],"stars":true}}},"mapStyle":{"styleType":"dark-matter","topLayerGroups":{},"visibleLayerGroups":{"label":true,"road":true,"border":false,"building":true,"water":true,"land":true,"3d building":false},"threeDBuildingColor":[15.035172933000911,15.035172933000911,15.035172933000911],"backgroundColor":[0,0,0],"mapStyles":{}},"uiState":{"mapControls":{"mapLegend":{"active":false},"chart":{"active":false},"cameraBookmarks":{"show":false,"settings":{"position":{"x":60,"y":20,"anchorX":"right","anchorY":"top"},"contentHeight":-1}},"mapInfo":{"active":true,"show":true}},"locale":"en","theme":"dark"}}};
+            const info = null;
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // The 500 ms delay is a historical workaround for a race where
+            // keplerGl re-initialises and overwrites config applied synchronously.
+            // The pre-seeded styleType above removes the basemap flash on first
+            // render; this dispatch still applies the full saved config (layers,
+            // viewport, layer groups, etc.) once the component has settled.
+            window.setTimeout(() => {
+              store.dispatch(
+                keplerGl.addDataToMap({
+                  datasets: loadedData.datasets,
+                  config: loadedData.config,
+                  info,
+                  options: {
+                    centerMap: false,
+                  },
+                })
+              );
+            }, 500);
+          }(KeplerGl, store))
+        </script>
+      </body>
+    </html>
+  
